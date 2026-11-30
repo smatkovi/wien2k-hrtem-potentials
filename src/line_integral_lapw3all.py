@@ -77,8 +77,9 @@ def line_integral(F_of, cell, entry, exit_, radius, s_max):
     factor = np.cos(2 * np.pi * hkl @ ((entry + exit_) / 2)) * np.sinc(hkl @ d)
     if radius > 0:                                                      # the cylinder
         g_along = 2 * np.pi * (hkl @ d) / length                        # component of G along the line
-        x = radius * np.sqrt(np.maximum(G ** 2 - g_along ** 2, 0)) + 1e-12   # G⊥ R; + 1e-12: 2 J1(x)/x = 1 at x = 0
-        factor *= 2 * j1(x) / x
+        x = radius * np.sqrt(np.maximum(G ** 2 - g_along ** 2, 0))      # G⊥ R
+        x_safe = np.where(x > 0, x, 1.0)                                # no division by zero at x = 0
+        factor *= np.where(x > 0, 2 * j1(x_safe) / x_safe, 1.0)         # 2 J1(x)/x; at x = 0 its limit 1 (l'Hospital)
     return length / abs(np.linalg.det(cell)) * np.sum(F * factor)
 
 
