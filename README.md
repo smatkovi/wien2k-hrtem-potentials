@@ -59,7 +59,10 @@ In the order of use:
   between two points (where the electron enters and where it leaves), in closed
   form from the lapw3 coefficients (the plain sum, cut at s_max); any
   direction, no period needed. With `--radius` the mean over a cylinder
-  around that line.
+  around that line. Self-contained, with the unchanged lapw3.
+* `src/line_integral_lapw3all.py` — the same with lapw3_all, a lapw3 that lists
+  every reflection itself (`src/lapw3_all.patch`, built from a copy of
+  `$WIENROOT/SRC_lapw3` by `src/build_lapw3_all.sh` into `build/lapw3_all/`).
 * `src/tiff2ixchel.py` — copies a one-unit-cell layer TIFF NCELL times side by
   side, so that it covers the ixchel `dim` grid. Required before `ixchel main`.
 * `src/ixchel_tiff.py` — the TIFF layout of ixchel in one place (page 0 preview,
@@ -447,6 +450,36 @@ IAM can only be compared after subtracting vacuum level × length.
 Along the bond `case.vcoul` jumps by 0.41 V at the surface of the atomic
 sphere (lapw5c: −1.4848 Ry just inside, −1.5152 Ry just outside); a Fourier
 sum cannot follow that jump.
+
+#### With lapw3_all instead of lapw3
+
+lapw3 lists one reflection per symmetry class (star): in `recpr.f` a vector
+that belongs to a star found before is skipped, and the output loop of
+`fourir.frc` writes only that one vector. The scripts need every reflection, so
+`line_integral_lapw3.py` adds the others with the symmetry operations of
+`case.struct` (F(LM) = F(L)·exp(2πi L·τ)).
+
+`src/lapw3_all.patch` makes lapw3 write them itself. In the output loop it calls
+lapw3's own routine `STERN` for the listed vector; `STERN` returns the members
+of the star and their phases, and each member is written with F·phase (real and
+imaginary part). The COMMON block `/FOUR/` that `STERN` fills is already
+declared in `fourir.frc`. `$WIENROOT` stays unchanged:
+
+```bash
+sh $REPO/src/build_lapw3_all.sh          # copies $WIENROOT/SRC_lapw3 to build/lapw3_all, patches, make real
+$PY $REPO/src/line_integral_lapw3all.py --struct Graphene.struct --in2 Graphene.in2 \
+    --vcoul Graphene.vcoul_DFT --entry 0.1 0.2 -0.3 --exit 0.45 0.3 0.3
+```
+
+Only the REAL version (lapw3) is built and checked, and only for runs without a
+plane (positive s_max); with a plane lapw3 still leaves out the stars whose
+listed vector is not in the plane. Checks (s_max = 6.06 1/Å): graphene (24
+operations, all with τ = 0) and rutile (16 operations, 8 with τ = (½ ½ ½);
+14 737 stars have members with both signs) give exactly the same reflections
+and the same F (difference 0.0) with lapw3_all and with lapw3 plus the
+expansion; 12 random lines and cylinders per crystal differ by less than
+1e-13 V·Å, and both scripts print the same values as before (graphene −28.1866
+and 251.4307 V·Å, rutile −68.5841 and 512.6841 V·Å).
 
 ## Results for graphene
 

@@ -1,0 +1,20 @@
+--- a/fourir.frc
++++ b/fourir.frc
+@@ -275,7 +275,16 @@
+         endif
+       XX=ABSK(I)/4.d0/PI/0.5291772083d0                                        
+ !      WRITE(8,1046) (KZZ(JJ,I),JJ=1,3),XX,STRF(I)
+- 1060 WRITE(66,1046) (KZZ(JJ,I),JJ=1,3),XX,STRF(I)
++!     lapw3_all: every reflection of the symmetry class (star) of KZZ(:,I), not only KZZ(:,I).
++!     STERN gives the NST reflections ISTM(:,J) of the star and their phases TAUP(J);
++!     F of each is STRF(I)*TAUP(J), written as real and imaginary part.
++!     Checked for the REAL version (lapw3) only, and for runs without a plane (positive s_max).
++      M(1:3)=KZZ(1:3,I)
++      CALL STERN
++      DO J=1,NST
++        WRITE(66,1046) (ISTM(JJ,J),JJ=1,3),XX,STRF(I)*TAUP(J)
++      ENDDO
++ 1060 CONTINUE
+  1046 FORMAT(3I5,F12.7,2F20.10)                                          
+       RETURN                                                            
+   997 FORMAT(3I5,3F24.16)                                                 

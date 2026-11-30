@@ -22,3 +22,6 @@ venv/
 *.xsf
 *.vcoul*
 *.clmsum*
+
+# lapw3_all, built from a copy of $WIENROOT/SRC_lapw3 (src/build_lapw3_all.sh)
+build/
