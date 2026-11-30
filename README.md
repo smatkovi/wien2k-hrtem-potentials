@@ -59,7 +59,8 @@ In the order of use:
   between two points (where the electron enters and where it leaves), in closed
   form from the lapw3 coefficients (the plain sum, cut at s_max); any
   direction, no period needed. With `--radius` the mean over a cylinder
-  around that line. Self-contained, with the unchanged lapw3.
+  around that line, with `--box A B --edge X Y Z` the mean over a box (rectangular
+  prism) along it. Self-contained, with the unchanged lapw3.
 * `src/line_integral_lapw3all.py` — the same with lapw3_all, a lapw3 that lists
   every reflection itself (`src/lapw3_all.patch`, built from a copy of
   `$WIENROOT/SRC_lapw3` by `src/build_lapw3_all.sh` into `build/lapw3_all/`).
@@ -433,6 +434,23 @@ $PY $REPO/src/line_integral_lapw3.py --struct Graphene.struct --in2 Graphene.in2
     --vcoul Graphene.vcoul_DFT --entry 1/3 2/3 -0.5 --exit 1/3 2/3 0.5 --radius 0.1
 ```
 
+With `--box A B --edge X Y Z` the cross-section is a rectangle A × B instead,
+so the result is the mean over a box (rectangular prism) along the line. The
+side A points along the part of `--edge` that is perpendicular to the line, B is
+perpendicular to both. The factor per term is sinc(G·u A/2)·sinc(G·v B/2) with u,
+v the directions of the two sides: the product of two line integrals across the
+box. With the sides of a pixel it is the mean over the pixel column:
+
+```bash
+$PY $REPO/src/line_integral_lapw3.py --struct Graphene.struct --in2 Graphene.in2 \
+    --vcoul Graphene.vcoul_DFT --entry 1/3 2/3 -0.5 --exit 1/3 2/3 0.5 --box 0.0342 0.0338 --edge 1 0 0
+```
+
+Checked against the mean of 24 × 24 parallel line integrals over the
+cross-section (Gauss–Legendre): equal to 1e-14 V·Å for a box along c, for two
+oblique lines (one with an `--edge` that is not perpendicular to the line) and
+for a line in the plane of the sheet.
+
 Graphene (`Graphene.vcoul_DFT`, s_max = 6 1/Å; V_s = −V_C, zero as lapw0
 defines it):
 
@@ -441,7 +459,9 @@ defines it):
 * along c through a nucleus: 483.5 V·Å at s_max = 6, 412.8 at s_max = 4.
   The exact integral is infinite (V_C = −2Z/r), so near a nucleus the value
   depends on s_max; it grows like 4Z ln(s_max) Ry·bohr;
-* cylinder, R = 0.1 Å, axis along c through a nucleus: 251.43 V·Å.
+* cylinder, R = 0.1 Å, axis along c through a nucleus: 251.43 V·Å;
+* box with the cross-section of a pixel of the Ulm layer (0.0342 × 0.0338 Å),
+  along c through a nucleus: 461.49 V·Å.
 
 The two potential files have different zeros. A short line in the vacuum gives
 the vacuum level: V_s = −2.3184 V (DFT) and −2.8156 V (IAM). Lines of DFT and

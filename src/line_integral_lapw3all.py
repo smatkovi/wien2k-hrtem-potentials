@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-line_integral_lapw3all.py — the potential integrated along a straight line (or over a cylinder) between two points
+line_integral_lapw3all.py — the potential integrated along a straight line (or over a cylinder or a box) between two points
 
 An electron enters the crystal at --entry and leaves it at --exit.  The script
 prints  ∫ V_s ds  along the straight line between the two points [V·Å]
@@ -17,6 +17,13 @@ points.  The result is the integral over the cylinder divided by pi R², i.e. th
 line integral averaged over the cross-section.  Every term gets one more factor
     2 J1(G⊥ R) / (G⊥ R),   G⊥ = the part of G perpendicular to the line.
 
+With --box A B and --edge X Y Z: a box (rectangular prism) along the line instead,
+cross-section A × B [Å], the side A along --edge (only the part of --edge
+perpendicular to the line counts), the side B perpendicular to both.  The result
+is the integral over the box divided by A·B.  Every term gets the factor
+    sinc(G·u A/2) · sinc(G·v B/2),   u, v = the directions of the two sides,
+which is the product of two line integrals across the box (sinc(x) = sin x / x).
+
 The sum is used as it is, cut at s_max.  Near a nucleus (V_C = -2Z/r) the result
 therefore depends on s_max.  Only lattice types H and P with an inversion
 centre at the origin.
@@ -29,11 +36,14 @@ line_integral_lapw3.py does the same with the unchanged lapw3.
 Layout: the CORE first (line_integral), then reading case.struct, the lapw3_all
 run and main(), which calls them in order.
 
-Usage (graphene: along c through the middle of a hexagon; a cylinder of 0.1 Å around c through a nucleus):
+Usage (graphene: along c through the middle of a hexagon; a cylinder of 0.1 Å around c through a nucleus;
+a box with the cross-section of a pixel of the Ulm layer around the same line):
     python3 line_integral_lapw3all.py --struct Graphene.struct --in2 Graphene.in2 \\
         --vcoul Graphene.vcoul_DFT --entry 0 0 -0.5 --exit 0 0 0.5
     python3 line_integral_lapw3all.py --struct Graphene.struct --in2 Graphene.in2 \\
         --vcoul Graphene.vcoul_DFT --entry 1/3 2/3 -0.5 --exit 1/3 2/3 0.5 --radius 0.1
+    python3 line_integral_lapw3all.py --struct Graphene.struct --in2 Graphene.in2 \\
+        --vcoul Graphene.vcoul_DFT --entry 1/3 2/3 -0.5 --exit 1/3 2/3 0.5 --box 0.0342 0.0338 --edge 1 0 0
 """
 
 import argparse
@@ -55,31 +65,38 @@ RY_TO_V = 13.605693122994      # Ry -> V (potential energy of an electron -> pot
 # ═══════════════════════════════════════════════════════════════
 # CORE: from the list of lapw3_all to the integral along the line
 #
-#   line_integral     the Fourier sum integrated along the line (or averaged over the cylinder)
+#   line_integral     the Fourier sum integrated along the line (or averaged over a cylinder or a box)
 # ═══════════════════════════════════════════════════════════════
 
-def line_integral(F_of, cell, entry, exit_, radius, s_max):
+def line_integral(F_of, cell, entry, exit_, s_max, radius=0.0, box=(0.0, 0.0), edge=None):
     """
     ∫ V_C ds from entry to exit [Ry·bohr] from the coefficients F(G) [Ry·bohr³] up to s_max [1/Å];
-    for radius > 0 the mean over the cylinder.
+    for radius > 0 the mean over the cylinder, for box = (A, B) the mean over the box.
 
-    entry, exit_: fractional coordinates;  cell: rows a1, a2, a3 [bohr];  radius [bohr].
+    entry, exit_, edge: fractional coordinates;  cell: rows a1, a2, a3 [bohr];  radius, A, B [bohr].
     In fractional coordinates G·r = 2 pi hkl·x.  G and -G together turn exp(i G·M) into
     cos(2 pi hkl·m), and sin(G·D/2) / (G·D/2) is numpy's sinc(hkl·d) (sinc contains the pi).
     """
     hkl, F = np.array(list(F_of)), np.array(list(F_of.values()))
-    G = 2 * np.pi * np.linalg.norm(hkl @ np.linalg.inv(cell).T, axis=1)  # |G| [1/bohr]
-    inside = G <= 4 * np.pi * s_max * BOHR                              # s = |G| / 4 pi
-    hkl, F, G = hkl[inside], F[inside], G[inside]
+    Gc = 2 * np.pi * hkl @ np.linalg.inv(cell).T                        # G in Cartesian coordinates [1/bohr]
+    inside = np.linalg.norm(Gc, axis=1) <= 4 * np.pi * s_max * BOHR     # s = |G| / 4 pi
+    hkl, F, Gc = hkl[inside], F[inside], Gc[inside]
 
     d = exit_ - entry
     length = np.linalg.norm(d @ cell)                                   # S [bohr]
+    along = d @ cell / length                                           # unit vector along the line
     factor = np.cos(2 * np.pi * hkl @ ((entry + exit_) / 2)) * np.sinc(hkl @ d)
     if radius > 0:                                                      # the cylinder
-        g_along = 2 * np.pi * (hkl @ d) / length                        # component of G along the line
-        x = radius * np.sqrt(np.maximum(G ** 2 - g_along ** 2, 0))      # G⊥ R
+        x = radius * np.linalg.norm(Gc - np.outer(Gc @ along, along), axis=1)   # G⊥ R
         x_safe = np.where(x > 0, x, 1.0)                                # no division by zero at x = 0
         factor *= np.where(x > 0, 2 * j1(x_safe) / x_safe, 1.0)         # 2 J1(x)/x; at x = 0 its limit 1 (l'Hospital)
+    if box[0] > 0:                                                      # the box
+        u = edge @ cell - (edge @ cell @ along) * along                 # side A: the part of edge perpendicular to the line
+        if np.linalg.norm(u) < 1e-9:
+            sys.exit("Error: --edge is parallel to the line")
+        u /= np.linalg.norm(u)
+        v = np.cross(along, u)                                          # side B, perpendicular to the line and to u
+        factor *= np.sinc(Gc @ u * box[0] / (2 * np.pi)) * np.sinc(Gc @ v * box[1] / (2 * np.pi))
     return length / abs(np.linalg.det(cell)) * np.sum(F * factor)
 
 
@@ -148,7 +165,7 @@ def run_lapw3(lapw3, struct_file, vcoul_file, in2_file, n_atoms, s_max):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Line (or cylinder) integral of the Coulomb potential between two points")
+    ap = argparse.ArgumentParser(description="Line (cylinder, box) integral of the Coulomb potential between two points")
     ap.add_argument('--struct', required=True, help='case.struct')
     ap.add_argument('--in2', required=True, help='case.in2 (lapw3 reads it)')
     ap.add_argument('--vcoul', required=True, nargs='+', help='case.vcoul_DFT [case.vcoul_IAM ...]')
@@ -156,6 +173,10 @@ def main():
                     help='where the electron enters, fractional coordinates of the conventional cell (1/3 allowed)')
     ap.add_argument('--exit', type=Fraction, nargs=3, required=True, metavar=('X', 'Y', 'Z'), help='where it leaves')
     ap.add_argument('--radius', type=float, default=0.0, help='radius of a cylinder around the line [Å] (default 0: the line)')
+    ap.add_argument('--box', type=float, nargs=2, default=(0.0, 0.0), metavar=('A', 'B'),
+                    help='cross-section A x B [Å] of a box along the line (default: no box)')
+    ap.add_argument('--edge', type=Fraction, nargs=3, metavar=('X', 'Y', 'Z'),
+                    help='direction of the side A of the box, fractional coordinates (e.g. 1 0 0)')
     ap.add_argument('--smax', type=float, default=6.0, help='largest sin(theta)/lambda [1/Å] (default 6)')
     ap.add_argument('--lapw3', default=str(Path(__file__).resolve().parent.parent / 'build/lapw3_all/lapw3'),
                     help='the lapw3_all program (default: build/lapw3_all/lapw3 of this repository)')
@@ -165,11 +186,15 @@ def main():
     if lattice not in 'HP' or not any((M == -np.eye(3)).all() and not tau.any() for M, tau in operations):
         sys.exit("Error: only lattice types H and P with an inversion centre at the origin")
     entry, exit_ = np.array(args.entry, float), np.array(args.exit, float)
+    if args.box[0] > 0 and (args.edge is None or args.radius > 0):
+        sys.exit("Error: --box needs --edge, and it cannot be combined with --radius")
+    edge = np.array(args.edge, float) if args.edge else None
 
     for vcoul in args.vcoul:
         # lapw3_all a little beyond s_max, so that no reflection on the sphere is missing; line_integral cuts at s_max
         F_of = run_lapw3(args.lapw3, args.struct, vcoul, args.in2, n_atoms, 1.01 * args.smax)
-        integral = line_integral(F_of, cell, entry, exit_, args.radius / BOHR, args.smax)   # [Ry·bohr]
+        integral = line_integral(F_of, cell, entry, exit_, args.smax, args.radius / BOHR,
+                                 np.array(args.box) / BOHR, edge)                   # [Ry·bohr]
         mean = F_of[(0, 0, 0)] / abs(np.linalg.det(cell))                                   # [Ry]
         print(f"{Path(vcoul).name}: {-integral * RY_TO_V * BOHR:.4f} V·Å   "
               f"(mean potential of the file {-mean * RY_TO_V:.4f} V)")              # Ry·bohr -> V·Å, V_s = -V_C
