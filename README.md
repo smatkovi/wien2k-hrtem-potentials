@@ -57,8 +57,9 @@ In the order of use:
   potential on a line from a nucleus, summed from the lapw3 coefficients.
 * `src/line_integral_lapw3.py` — the potential integrated along a straight line
   between two points (where the electron enters and where it leaves), in closed
-  form from the lapw3 coefficients; any direction, no period needed. With
-  `--radius` the mean over a cylinder around that line.
+  form from the lapw3 coefficients (the plain sum, cut at s_max); any
+  direction, no period needed. With `--radius` the mean over a cylinder
+  around that line.
 * `src/tiff2ixchel.py` — copies a one-unit-cell layer TIFF NCELL times side by
   side, so that it covers the ixchel `dim` grid. Required before `ixchel main`.
 * `src/ixchel_tiff.py` — the TIFF layout of ixchel in one place (page 0 preview,
@@ -410,90 +411,42 @@ line, D the vector from entry to exit, S its length):
 
 The line may have any direction and length; nothing has to repeat along it.
 For D equal to a lattice vector only the reflections with G·D = 0 remain,
-which is the projection of `vcoul2tiff_lapw3.py`. The nuclei are taken out of
-the sum and added in real space, as for Fig. 2 above.
+which is the projection of `vcoul2tiff_lapw3.py`. The sum is used as it is,
+cut at s_max, with nothing taken out or added.
 
 ```bash
 $PY $REPO/src/line_integral_lapw3.py --struct Graphene.struct --in2 Graphene.in2 \
     --vcoul Graphene.vcoul_DFT --entry 0.1 0.2 -0.3 --exit 0.45 0.3 0.3
 ```
 
-Checks on graphene (`Graphene.vcoul_DFT`, s_max = 6 1/Å; V_s = −V_C, zero of
-the potential as lapw0 defines it) against lapw5c values of the same file on
-20 001 points of the line. For that comparison the bare nuclei closer than
-2 bohr to the line were taken out of the lapw5c values, the rest was summed
-numerically, and the nuclei were added with the same closed form as in the
-script. Close to a nucleus the rows therefore test everything but the bare
-nucleus term:
-
-| line (fractions of the cell) | length [Å] | closest nucleus [Å] | this script [V·Å] | lapw5c [V·Å] |
-|---|---|---|---|---|
-| along c through the middle of a hexagon | 15.000 | 1.421 | −28.0241 | −28.0242 |
-| along c, 0.1 Å beside a nucleus | 15.000 | 0.100 | 176.5306 | 176.5320 |
-| (0.1 0.2 −0.3) to (0.45 0.3 0.3) | 9.033 | 0.876 | −7.5532 | −7.5532 |
-| (0.1 0.2 −0.2) to (3.37 1.91 0.2), across three cells | 9.198 | 0.716 | 6.9595 | 6.9594 |
-| (0.05 0.1 0.02) to (2.2 1.7 0.02), in the plane of the sheet | 4.761 | 0.308 | 106.2800 | 106.2817 |
-| (0.30 0.60 −0.2) to (0.34 0.68 0.003), ends inside an atom | 3.050 | 0.026 | 304.3721 | 304.3722 |
-| (1/3 2/3 0.02) to (1/3 2/3 0.5), a nucleus 0.3 Å behind the entry point | 7.200 | 0.300 | 5.1307 | 5.1309 |
-| along c through the middle of a bond | 15.000 | 0.710 | −9.2705 | −9.2226 |
-
-* The last row differs by 0.048 V·Å because of the potential file, not of the
-  integration: along the bond `case.vcoul` jumps by 0.41 V at the surface of
-  the atomic sphere (lapw5c: −1.4848 Ry just inside, −1.5152 Ry just outside).
-  The two spheres leave a gap of 0.025 bohr, and the middle of the bond lies
-  in it. The Fourier sum up to s_max = 6 does not resolve the gap: on that line
-  it lies 0.28 V above lapw5c at the middle of the bond, 0.13 V at 0.09 Å from
-  it, and within 0.02 V from 0.18 Å on.
-* A line through a nucleus has an infinite integral; the script says so. The
-  plain sum without the nuclei taken out stays finite there, but its value
-  depends on the cut (483.5 V·Å at s_max = 6, 412.8 at s_max = 4).
-* Towards a nucleus the result grows by 397.88 V·Å per factor 10 in the
-  distance (carbon, from 0.001 Å down to 1e-5 Å). That is 4Z ln 10 Ry·bohr, the
-  bare nucleus, which the script adds in closed form: a check of consistency,
-  not a measurement of the file.
-* The two potential files have different zeros. A short line in the vacuum
-  gives the vacuum level: V_s = −2.3184 V (DFT) and −2.8156 V (IAM), which
-  with the printed mean values (0.2509 and 0.2349 V) are the mean inner
-  potentials 2.5693 and 3.0505 V of the table above. Lines of DFT and IAM can
-  only be compared after subtracting vacuum level × length: the hexagon line
-  then gives 6.751 (DFT) and 8.659 V·Å (IAM).
-
 With `--radius R` the line becomes a cylinder whose end faces have their
 centres on the two points; the result is the mean of the line integral over
 the cross-section (the integral over the cylinder divided by πR²). In the sum
 that is one more factor per term, 2 J₁(G⊥R)/(G⊥R) with G⊥ the part of G
-perpendicular to the line; the nuclei are averaged over the disc in real
-space. The mean is finite even if the axis passes through a nucleus, but it
-then depends on R:
+perpendicular to the line.
 
 ```bash
 $PY $REPO/src/line_integral_lapw3.py --struct Graphene.struct --in2 Graphene.in2 \
     --vcoul Graphene.vcoul_DFT --entry 1/3 2/3 -0.5 --exit 1/3 2/3 0.5 --radius 0.1
 ```
 
-| R [Å], axis along c through a nucleus | 0.3 | 0.1 | 0.03 | 0.01 | 0.001 |
-|---|---|---|---|---|---|
-| mean over the cylinder [V·Å] | 103.81 | 253.03 | 450.03 | 638.61 | 1036.32 |
-| minus the line at the distance R [V·Å] | 58.30 | 76.50 | 85.02 | 86.24 | 86.40 |
+Graphene (`Graphene.vcoul_DFT`, s_max = 6 1/Å; V_s = −V_C, zero as lapw0
+defines it):
 
-The cylinder option is not checked against lapw5c but against the line
-integral of the same script and against itself:
+* along c through the middle of a hexagon: −28.1866 V·Å (lapw5c on 20 001
+  points of the line: −28.0242);
+* along c through a nucleus: 483.5 V·Å at s_max = 6, 412.8 at s_max = 4.
+  The exact integral is infinite (V_C = −2Z/r), so near a nucleus the value
+  depends on s_max; it grows like 4Z ln(s_max) Ry·bohr;
+* cylinder, R = 0.1 Å, axis along c through a nucleus: 251.43 V·Å.
 
-* the mean of line values over the disc (20 × 12 and 20 × 24 Gauss points
-  around the nucleus) equals the cylinder value to 1e-4 V·Å, for the axis
-  through a nucleus and for an axis 0.05 Å beside it (R = 0.1 Å: 253.0266 and
-  235.4028 V·Å);
-* R = 0.001 Å around a line far from the nuclei returns the line value;
-* the last row of the table tends to 2Z Ry·bohr = 86.40 V·Å, the value for a
-  bare nucleus (a check of consistency, as above);
-* s_max = 4 instead of 6 changes the result by 0.08 V·Å (R = 0.05 Å, nucleus
-  on the axis), 0.03 (R = 0.1 Å), 0.001 (R = 0.3 Å), and by at most 0.005 V·Å
-  with the nucleus beside the axis, on the rim or outside the disc;
-* without the nuclei taken out, the plain sum with the Bessel factor differs
-  from the result by 58.7 V·Å at R = 0.02 Å, 1.6 at 0.1 Å, 0.1 at 0.3 Å and
-  0.02 at 0.6 Å (nucleus on the axis): it converges, but slowly for small R.
-* s_max = 4 instead of 6 changes the result by 0.001 V·Å at 1 Å from a
-  nucleus, 0.03 V·Å at 0.1 to 0.3 Å and 0.3 V·Å at 0.01 Å and closer.
+The two potential files have different zeros. A short line in the vacuum gives
+the vacuum level: V_s = −2.3184 V (DFT) and −2.8156 V (IAM). Lines of DFT and
+IAM can only be compared after subtracting vacuum level × length.
+
+Along the bond `case.vcoul` jumps by 0.41 V at the surface of the atomic
+sphere (lapw5c: −1.4848 Ry just inside, −1.5152 Ry just outside); a Fourier
+sum cannot follow that jump.
 
 ## Results for graphene
 
