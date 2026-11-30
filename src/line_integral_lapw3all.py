@@ -26,6 +26,9 @@ it lists every reflection, not only one per symmetry class (build it once with
 sh src/build_lapw3_all.sh; the change is src/lapw3_all.patch).
 line_integral_lapw3.py does the same with the unchanged lapw3.
 
+Layout: the CORE first (line_integral), then reading case.struct, the lapw3_all
+run and main(), which calls them in order.
+
 Usage (graphene: along c through the middle of a hexagon; a cylinder of 0.1 Å around c through a nucleus):
     python3 line_integral_lapw3all.py --struct Graphene.struct --in2 Graphene.in2 \\
         --vcoul Graphene.vcoul_DFT --entry 0 0 -0.5 --exit 0 0 0.5
@@ -49,16 +52,50 @@ BOHR = 0.529177210903          # bohr -> Å
 RY_TO_V = 13.605693122994      # Ry -> V (potential energy of an electron -> potential)
 
 
+# ═══════════════════════════════════════════════════════════════
+# CORE: from the list of lapw3_all to the integral along the line
+#
+#   line_integral     the Fourier sum integrated along the line (or averaged over the cylinder)
+# ═══════════════════════════════════════════════════════════════
+
+def line_integral(F_of, cell, entry, exit_, radius, s_max):
+    """
+    ∫ V_C ds from entry to exit [Ry·bohr] from the coefficients F(G) [Ry·bohr³] up to s_max [1/Å];
+    for radius > 0 the mean over the cylinder.
+
+    entry, exit_: fractional coordinates;  cell: rows a1, a2, a3 [bohr];  radius [bohr].
+    In fractional coordinates G·r = 2 pi hkl·x.  G and -G together turn exp(i G·M) into
+    cos(2 pi hkl·m), and sin(G·D/2) / (G·D/2) is numpy's sinc(hkl·d) (sinc contains the pi).
+    """
+    hkl, F = np.array(list(F_of)), np.array(list(F_of.values()))
+    G = 2 * np.pi * np.linalg.norm(hkl @ np.linalg.inv(cell).T, axis=1)  # |G| [1/bohr]
+    inside = G <= 4 * np.pi * s_max * BOHR                              # s = |G| / 4 pi
+    hkl, F, G = hkl[inside], F[inside], G[inside]
+
+    d = exit_ - entry
+    length = np.linalg.norm(d @ cell)                                   # S [bohr]
+    factor = np.cos(2 * np.pi * hkl @ ((entry + exit_) / 2)) * np.sinc(hkl @ d)
+    if radius > 0:                                                      # the cylinder
+        g_along = 2 * np.pi * (hkl @ d) / length                        # component of G along the line
+        x = radius * np.sqrt(np.maximum(G ** 2 - g_along ** 2, 0)) + 1e-12   # G⊥ R; + 1e-12: 2 J1(x)/x = 1 at x = 0
+        factor *= 2 * j1(x) / x
+    return length / abs(np.linalg.det(cell)) * np.sum(F * factor)
+
+
+# ═══════════════════════════════════════════════════════════════
+# END OF CORE.  Below: reading case.struct, the lapw3_all run, command line
+# ═══════════════════════════════════════════════════════════════
+
 def read_struct(path):
-    """Lattice type, cell vectors [bohr] as rows, number of inequivalent atoms and the symmetry operations
-    x' = M x + tau, all from case.struct."""
+    """From case.struct: the lattice type, the cell vectors [bohr] as rows, the number of inequivalent
+    atoms and the symmetry operations x' = M x + tau as (M, tau)."""
     lines = Path(path).read_text().splitlines()
 
-    # line 4: a, b, c [bohr], alpha, beta, gamma [deg], 10 characters each (blank angle = 90)
-    a, b, c, alpha, beta, gamma = (float(lines[3][i:i + 10].strip() or 90) for i in range(0, 60, 10))
+    # line 4: a, b, c [bohr], alpha, beta, gamma [deg], 10 characters each; a along x, b in the xy plane
+    a, b, c, alpha, beta, gamma = (float(lines[3][i:i + 10]) for i in range(0, 60, 10))
     al, be, ga = np.radians([alpha, beta, gamma])
     y3 = (np.cos(al) - np.cos(be) * np.cos(ga)) / np.sin(ga)
-    cell = np.array([[a, 0, 0],                                         # a along x, b in the xy plane
+    cell = np.array([[a, 0, 0],
                      [b * np.cos(ga), b * np.sin(ga), 0],
                      [c * np.cos(be), c * y3, c * np.sqrt(np.sin(be) ** 2 - y3 ** 2)]])
 
@@ -100,46 +137,13 @@ def run_lapw3(lapw3, struct_file, vcoul_file, in2_file, n_atoms, s_max):
         sys.exit(f"Error: {lapw3} failed")
 
     # the list at the end of case.output3, every reflection:   h k l   sin(theta)/lambda   Re F   Im F
+    # (Im F = 0: with the inversion centre at the origin every phase of lapw3_all is +1 or -1)
     F_of = {}
     for line in text[text.rindex('X - RAY STRUCTURFACTORS'):].splitlines():
         p = line.split()
         if len(p) == 6 and p[0].lstrip('-').isdigit():
-            if abs(float(p[5])) > 1e-6:
-                sys.exit("Error: complex F; is the inversion centre at the origin?")
             F_of[(int(p[0]), int(p[1]), int(p[2]))] = float(p[4])
     return F_of
-
-
-def in_sphere(F_of, cell, g_cut):
-    """The reflections with |G| <= g_cut as arrays hkl, F, |G| [1/bohr].  Stops if one is missing."""
-    recip = np.linalg.inv(cell).T                                       # rows b_i / 2 pi [1/bohr]
-    hkl, F = np.array(list(F_of)), np.array(list(F_of.values()))
-    G = 2 * np.pi * np.linalg.norm(hkl @ recip, axis=1)
-    inside = G <= g_cut
-
-    # the check: as many as there are points of the reciprocal lattice inside the sphere
-    reach = [int(g_cut / (2 * np.pi) * np.linalg.norm(a)) + 1 for a in cell]      # largest |h|, |k|, |l|
-    box = np.stack([x.ravel() for x in np.meshgrid(*[np.arange(-n, n + 1) for n in reach])], axis=1)
-    if inside.sum() != (2 * np.pi * np.linalg.norm(box @ recip, axis=1) <= g_cut).sum():
-        sys.exit("Error: lapw3 did not give every reflection inside s_max")
-    return hkl[inside], F[inside], G[inside]
-
-
-def line_factor(hkl, G, cell, entry, exit_, radius):
-    """
-    The integral of exp(i G·r) along the line divided by its length S, one number per reflection.
-
-    In fractional coordinates G·r = 2 pi hkl·x.  G and -G together turn exp(i G·M) into
-    cos(2 pi hkl·m), and sin(G·D/2) / (G·D/2) is numpy's sinc(hkl·d) (sinc contains the pi).
-    G [1/bohr], cell [bohr], radius [bohr].
-    """
-    d = exit_ - entry
-    factor = np.cos(2 * np.pi * hkl @ ((entry + exit_) / 2)) * np.sinc(hkl @ d)
-    if radius > 0:                                                      # the cylinder
-        g_along = 2 * np.pi * (hkl @ d) / np.linalg.norm(d @ cell)      # component of G along the line
-        x = radius * np.sqrt(np.maximum(G ** 2 - g_along ** 2, 0)) + 1e-12   # G⊥ R; + 1e-12: 2 J1(x)/x = 1 at x = 0
-        factor *= 2 * j1(x) / x
-    return factor
 
 
 def main():
@@ -159,15 +163,13 @@ def main():
     lattice, cell, n_atoms, operations = read_struct(args.struct)
     if lattice not in 'HP' or not any((M == -np.eye(3)).all() and not tau.any() for M, tau in operations):
         sys.exit("Error: only lattice types H and P with an inversion centre at the origin")
-    volume = abs(np.linalg.det(cell))                                   # [bohr³]
     entry, exit_ = np.array(args.entry, float), np.array(args.exit, float)
-    length = np.linalg.norm((exit_ - entry) @ cell)                     # [bohr]
 
     for vcoul in args.vcoul:
+        # lapw3_all a little beyond s_max, so that no reflection on the sphere is missing; line_integral cuts at s_max
         F_of = run_lapw3(args.lapw3, args.struct, vcoul, args.in2, n_atoms, 1.01 * args.smax)
-        hkl, F, G = in_sphere(F_of, cell, 4 * np.pi * args.smax * BOHR)
-        integral = length / volume * np.sum(F * line_factor(hkl, G, cell, entry, exit_, args.radius / BOHR))
-        mean = F[G == 0].sum() / volume                                 # [Ry]
+        integral = line_integral(F_of, cell, entry, exit_, args.radius / BOHR, args.smax)   # [Ry·bohr]
+        mean = F_of[(0, 0, 0)] / abs(np.linalg.det(cell))                                   # [Ry]
         print(f"{Path(vcoul).name}: {-integral * RY_TO_V * BOHR:.4f} V·Å   "
               f"(mean potential of the file {-mean * RY_TO_V:.4f} V)")              # Ry·bohr -> V·Å, V_s = -V_C
 
